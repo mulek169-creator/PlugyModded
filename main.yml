@@ -1,0 +1,46 @@
+name: Build PlugY (Win32 Release)
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack sources and locate them
+        shell: pwsh
+        run: |
+          if (-not (Test-Path plugy-src.zip)) { Write-Error "plugy-src.zip not found in repo root"; exit 1 }
+          Expand-Archive -Path plugy-src.zip -DestinationPath _src -Force
+          $rc = Get-ChildItem -Path _src -Recurse -Filter PlugY.rc | Select-Object -First 1
+          if (-not $rc) { Write-Error "PlugY.rc not found in zip"; exit 1 }
+          "SRC=$($rc.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "Found sources in $($rc.DirectoryName)"
+          Get-ChildItem -Path _src -Directory | ForEach-Object { $_.Name }
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Compile and link
+        shell: cmd
+        run: |
+          cd /d "%SRC%"
+          mkdir out
+          rc /nologo /fo out\PlugY.res PlugY.rc
+          cl /nologo /LD /MT /O2 /Oi /GL /W3 /Fe:out\PlugY.dll /Fo:out\ /D WIN32 /D NDEBUG /D _WINDOWS /D _CRT_NON_CONFORMING_SWPRINTFS /D _CRT_SECURE_NO_WARNINGS /D _USRDLL /D PLUGY_EXPORTS *.cpp ..\Commons\VersionInfo.cpp out\PlugY.res /link /MACHINE:X86 /OPT:REF /OPT:ICF kernel32.lib user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib > out\build.log 2>&1
+          set RC=%ERRORLEVEL%
+          type out\build.log
+          exit /b %RC%
+      - name: Collect output
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifact | Out-Null
+          if ($env:SRC) {
+            Copy-Item "$env:SRC\out\PlugY.dll" artifact -ErrorAction SilentlyContinue
+            Copy-Item "$env:SRC\out\build.log" artifact -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PlugY-build
+          path: artifact
